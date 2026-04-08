@@ -1,0 +1,47 @@
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: Roboto, 'Helvetica Neue', sans-serif;
+  background: var(--app-bg);
+  color: var(--app-fg);
+}
+
+:root {
+  --app-bg: #0d1117;
+  --app-fg: #c9d1d9;
+  --app-muted: #6e7681;
+  --app-border: #21262d;
+  --app-accent: #1f6feb;
+  --app-accent-hover: #388bfd;
+  --app-surface: #161b22;
+  --app-surface-elevated: #1c2128;
+  --app-surface-hover: #222831;
+  --app-green: #3fb950;
+  --app-orange: #f0883e;
+  --app-red: #f85149;
+  --app-yellow: #e3b341;
+  --app-sidebar-width: 280px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--app-border);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--app-muted);
+}
