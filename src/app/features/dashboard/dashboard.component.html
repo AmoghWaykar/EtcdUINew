@@ -180,7 +180,7 @@
                     <button
                       class="version-badge"
                       [class.version-badge-current]="v.isCurrent"
-                      [class.version-badge-selected]="selectedRevision() === v.revision"
+                      [class.version-badge-selected]="selectedVersionLabel() === v.label"
                       type="button"
                       (click)="selectVersionBadge(v)"
                       [matTooltip]="'Revision ' + v.revision + (v.isCurrent ? ' (current)' : '')"
@@ -191,9 +191,9 @@
                   }
                   <button
                     class="version-badge version-badge-custom"
-                    [class.version-badge-selected]="selectedRevision() === 'Custom Revision'"
+                    [class.version-badge-selected]="selectedVersionLabel() === 'Custom Revision'"
                     type="button"
-                    (click)="selectedRevision.set('Custom Revision')"
+                    (click)="selectedVersionLabel.set('Custom Revision')"
                     matTooltip="Enter a custom revision number"
                   >
                     <mat-icon class="vbadge-icon">edit</mat-icon>
@@ -201,7 +201,7 @@
                   </button>
                 </div>
 
-                @if (selectedRevision() === 'Custom Revision') {
+                @if (selectedVersionLabel() === 'Custom Revision') {
                   <div class="custom-revision-row">
                     <mat-form-field appearance="outline" class="custom-rev-field" subscriptSizing="dynamic">
                       <mat-label>Custom Revision</mat-label>

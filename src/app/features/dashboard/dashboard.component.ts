@@ -27,8 +27,11 @@ import {
 import { AppKeyEntry } from '../../core/models/etcd.models';
 
 export interface VersionBadge {
+  /** Human-readable label shown on the badge: "v1", "v2", "v3" … */
   label: string;
+  /** Raw etcd revision number used for the range API call */
   revision: string;
+  /** True for the currently active version of the key */
   isCurrent: boolean;
 }
 
@@ -83,7 +86,16 @@ export class DashboardComponent implements OnInit {
 
   selectedPath = signal<string | null>(null);
   selectedEntry = signal<AppKeyEntry | null>(null);
-  selectedRevision = signal<string>('');
+
+  /**
+   * Tracks the *label* of the selected version badge, e.g. "v1", "v3", or "Custom Revision".
+   * This keeps the badge highlight correct regardless of the raw revision numbers.
+   */
+  selectedVersionLabel = signal<string>('');
+
+  /** The raw etcd revision number for the currently selected version badge (used for API) */
+  private selectedVersionRevision = signal<string>('');
+
   customRevision = signal<string>('');
   editorValue = '';
   private baselineValue = '';
@@ -97,20 +109,26 @@ export class DashboardComponent implements OnInit {
   }
 
   /**
-   * Build version badges (v1, v2, v3 …) for a key entry.
-   * etcd `version` field is the number of writes since creation.
-   * We generate badges from v1 up to current, capped at 5 to avoid clutter.
-   * Each badge uses a computed revision offset.
+   * Build version badges (v1, v2, v3 …) from etcd key metadata.
+   *
+   * etcd's `version` field = number of writes since the key was created.
+   * `create_revision` = global cluster revision when v1 was written.
+   * `mod_revision`    = global cluster revision when vN (current) was written.
+   *
+   * We cannot recover exact intermediate revisions without a full history scan,
+   * so we linearly interpolate between createRevision and modRevision for v2…v(N-1).
+   * We cap display at 5 badges (the 5 most recent) to keep the UI clean.
    */
   getVersionBadges(entry: AppKeyEntry): VersionBadge[] {
     const currentVersion = parseInt(entry.version || '1', 10);
     const modRev = parseInt(entry.modRevision || '0', 10);
     const createRev = parseInt(entry.createRevision || '0', 10);
 
+    // Fallback: single badge when version info is missing
     if (currentVersion <= 0 || modRev <= 0) {
       return [{
         label: 'v1',
-        revision: entry.modRevision,
+        revision: entry.modRevision || entry.createRevision,
         isCurrent: true,
       }];
     }
@@ -121,24 +139,21 @@ export class DashboardComponent implements OnInit {
     const badges: VersionBadge[] = [];
 
     for (let v = startVersion; v <= currentVersion; v++) {
-      // Estimate revision for this version:
-      // - createRevision is when v1 was written
-      // - modRevision is when vN (current) was written
-      // - versions in between are linearly interpolated
       let revisionForVersion: string;
+
       if (v === 1) {
         revisionForVersion = entry.createRevision || entry.modRevision;
       } else if (v === currentVersion) {
         revisionForVersion = entry.modRevision;
       } else {
-        // Estimate: spread evenly between createRev and modRev
-        const fraction = (v - 1) / (currentVersion - 1);
+        // Linear interpolation between createRev (v1) and modRev (vN)
+        const fraction = (v - 1) / Math.max(currentVersion - 1, 1);
         const estRev = Math.round(createRev + fraction * (modRev - createRev));
         revisionForVersion = String(estRev);
       }
 
       badges.push({
-        label: `v${v}`,
+        label: `v${v}`,          // ← Always shown as "v1", "v2", etc.
         revision: revisionForVersion,
         isCurrent: v === currentVersion,
       });
@@ -147,26 +162,34 @@ export class DashboardComponent implements OnInit {
     return badges;
   }
 
+  /** Called when the user clicks a version badge */
   selectVersionBadge(badge: VersionBadge): void {
-    this.selectedRevision.set(badge.revision);
-    if (!badge.isCurrent) {
-      this.fetchAtRevision();
-    } else {
-      // Restore current value
+    this.selectedVersionLabel.set(badge.label);
+    this.selectedVersionRevision.set(badge.revision);
+
+    if (badge.isCurrent) {
+      // Just restore the live value — no API call needed
       const entry = this.selectedEntry();
       if (entry) {
         this.editorValue = entry.value;
+        this.baselineValue = entry.value;
         this.snack.open(`Viewing current version (${badge.label})`, 'OK', { duration: 2000 });
       }
+    } else {
+      this.fetchAtRevision();
     }
   }
 
+  /** Fetch the value at a specific etcd revision */
   fetchAtRevision(): void {
     const app = this.appName();
     const rel = this.selectedPath();
-    const rev = this.selectedRevision() === 'Custom Revision'
+
+    // Use custom revision if selected, otherwise use the stored raw revision
+    const rev = this.selectedVersionLabel() === 'Custom Revision'
       ? this.customRevision().trim()
-      : this.selectedRevision().trim();
+      : this.selectedVersionRevision().trim();
+
     if (!app || !rel || !rev) return;
     this.loading.set(true);
     this.etcd
@@ -179,9 +202,13 @@ export class DashboardComponent implements OnInit {
           if (kv) {
             const decoded = this.etcd.decodeKv(kv);
             this.editorValue = decoded.value;
-            this.snack.open(`Loaded value at revision ${rev}`, 'OK', { duration: 2500 });
+            this.snack.open(
+              `Loaded value at revision ${rev} (${this.selectedVersionLabel()})`,
+              'OK',
+              { duration: 2500 }
+            );
           } else {
-            this.snack.open('Key not found at this revision.', 'Dismiss', { duration: 5000 });
+            this.snack.open('Key did not exist at this revision.', 'Dismiss', { duration: 5000 });
           }
         },
         error: (e: Error) => this.snack.open(e.message, 'Dismiss', { duration: 8000 }),
@@ -239,7 +266,10 @@ export class DashboardComponent implements OnInit {
   onPick(entry: AppKeyEntry): void {
     this.selectedPath.set(entry.relativePath);
     this.selectedEntry.set(entry);
-    this.selectedRevision.set(entry.modRevision);
+    // Highlight the CURRENT version badge (e.g. "v3") on selection
+    const currentVer = parseInt(entry.version || '1', 10);
+    this.selectedVersionLabel.set(`v${currentVer}`);
+    this.selectedVersionRevision.set(entry.modRevision);
     this.customRevision.set('');
     this.editorValue = entry.value;
     this.baselineValue = entry.value;
@@ -248,7 +278,8 @@ export class DashboardComponent implements OnInit {
   clearSelection(): void {
     this.selectedPath.set(null);
     this.selectedEntry.set(null);
-    this.selectedRevision.set('');
+    this.selectedVersionLabel.set('');
+    this.selectedVersionRevision.set('');
     this.customRevision.set('');
     this.editorValue = '';
     this.baselineValue = '';
@@ -304,7 +335,7 @@ export class DashboardComponent implements OnInit {
       .subscribe({
         next: () => {
           this.baselineValue = this.editorValue;
-          this.snack.open('Version restored.', 'OK', { duration: 3000 });
+          this.snack.open('Version restored as current.', 'OK', { duration: 3000 });
           this.reload();
         },
         error: (e: Error) => this.snack.open(e.message, 'Dismiss', { duration: 8000 }),
@@ -376,7 +407,7 @@ export class DashboardComponent implements OnInit {
             value: val,
             isSecure: this.isSecureCreate,
             modRevision: '',
-            version: '',
+            version: '1',
             createRevision: '',
           });
         },
